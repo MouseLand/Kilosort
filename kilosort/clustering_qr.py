@@ -48,7 +48,7 @@ def neigh_mat(Xd, nskip=1, n_neigh=10, max_sub=25000):
     # kn is n_spikes by n_neigh, contains integer indices into Xsub
     index = faiss.IndexFlatL2(dim)   # build the index
     index.add(Xsub)    # add vectors to the index
-    _, kn = index.search(Xd, n_neigh)     # actual search
+    d, kn = index.search(Xd, n_neigh)     # actual search
 
     # create sparse matrix version of kn with ones where the neighbors are
     # M is n_samples by n_nodes, adjacency matrix
@@ -63,7 +63,7 @@ def neigh_mat(Xd, nskip=1, n_neigh=10, max_sub=25000):
         skip_idx = skip_idx[rev_idx]
     M[skip_idx, np.arange(n_nodes)] = 0
 
-    return kn, M
+    return kn, M, d
 
 
 def assign_iclust(rows_neigh, isub, kn, tones2, nclust, lam, m, ki, kj, device=torch.device('cuda')):
@@ -126,7 +126,7 @@ def cluster(Xd, iclust=None, kn=None, nskip=1, n_neigh=10, max_sub=25000,
         # kn: n_spikes by n_neigh with integer indices into the spike subset
         #     used for neighbor-finding determined by nskip.
         # M:  n_spikes by nsub, adjacency matrix representation of kn.
-        kn, M = neigh_mat(Xd, nskip=nskip, n_neigh=n_neigh, max_sub=max_sub)
+        kn, M, d = neigh_mat(Xd, nskip=nskip, n_neigh=n_neigh, max_sub=max_sub)
     m, ki, kj = Mstats(M, device=device)
 
     if verbose:
@@ -177,7 +177,7 @@ def cluster(Xd, iclust=None, kn=None, nskip=1, n_neigh=10, max_sub=25000,
     iclust = iclust.cpu().numpy()
     isub = isub.cpu().numpy()
 
-    return iclust, isub, M, iclust_init
+    return iclust, isub, M, d, kn, iclust_init
 
 
 def kmeans_plusplus(Xg, niter=200, seed=1, device=torch.device('cuda'), verbose=False):
@@ -446,7 +446,10 @@ def run(ops, st, tF, mode='template', device=torch.device('cuda'),
                 mininterval=10 if progress_bar else None)
     t = 0
     v = False
-    
+    results_dir = ops['results_dir']
+    debug_path = results_dir / mode / 'cluster_data'
+    debug_path.mkdir(exist_ok=True, parents=True)
+
     try:
         for jj in prog:
             for kk in np.arange(len(ycent)):
@@ -478,6 +481,7 @@ def run(ops, st, tF, mode='template', device=torch.device('cuda'),
                     continue
 
                 logger.debug(f'Center {ii} | Xd shape: {Xd.shape} | ntemp: {ntemp}')
+                np.save(debug_path / f'xd_{ii}.npy', Xd.cpu().numpy())
                 if verbose and Xd.nelement() > 10**8:
                     logger.info(f'Resetting cuda memory stats for Center {ii}')
                     if device == torch.device('cuda'):
@@ -488,11 +492,12 @@ def run(ops, st, tF, mode='template', device=torch.device('cuda'),
                 else:
                     if mode == 'template':
                         st0 = st[igood,0]/ops['fs']
+                        np.save(debug_path / f'st0_{ii}.npy', st0)
                     else:
                         st0 = None
 
                     # find new clusters
-                    iclust, iclust0, M, _ = cluster(
+                    iclust, iclust0, M, _, _, _ = cluster(
                         Xd, nskip=nskip, n_neigh=n_neigh, max_sub=max_sub,
                         lam=1, seed=seed, device=device, verbose=v
                         )

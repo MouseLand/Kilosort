@@ -259,6 +259,7 @@ def _sort(filename, results_dir, probe, settings, data_dtype, device, do_CAR,
             settings, probe, data_dtype, do_CAR, invert_sign,
             device, save_preprocessed_copy, gui_mode=(gui_sorter is not None)
             )
+        ops['results_dir'] = results_dir
         
         # Pretty-print ops and probe for log
         logger.debug(f"Initial ops:\n\n{ops_as_string(ops)}\n")
