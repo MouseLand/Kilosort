@@ -263,9 +263,10 @@ def run(ops, bfile, device=torch.device('cuda'), progress_bar=None,
             yct = yweighted(yc, iC, adist, xy, device=device)
             nsp = len(xy)
 
-            if k+nsp>st.shape[0]:
-                st = np.concatenate((st, np.zeros_like(st)), 0)
-                tF = np.concatenate((tF, np.zeros_like(tF)), 0)
+            if k + nsp > st.shape[0]:
+                capacity = max(2 * st.shape[0], k + nsp)
+                st.resize((capacity, st.shape[1]))
+                tF.resize((capacity, *tF.shape[1:]))
 
             xsub = X[iC[:,xy[:,:1]], xy[:,1:2] + tarange]
             xfeat = xsub @ ops['wPCA'].T
