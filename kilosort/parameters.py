@@ -319,6 +319,34 @@ EXTRA_PARAMETERS = {
         """
     },
 
+    'wide_subtraction': {
+        'gui_name': 'wide subtraction', 'type': bool, 'min': None, 'max': None,
+        'exclude': [], 'default': False, 'step': 'spike detection',
+        'description':
+            """
+            If True, the final template matching subtracts each template's
+            waveform measured from the data on all nearby channels, instead of
+            the template alone (which is limited to its cluster's nearest
+            channels). This keeps spatially extended spikes, such as
+            back-propagating action potentials, from being split into a unit
+            plus "shadow" units that hold copies of its spikes (issue #792).
+            Spikes are still detected and scored with the templates alone.
+            Costs `wide_subtraction_passes` + 1 extra passes of template
+            matching.
+            """
+    },
+
+    'wide_subtraction_passes': {
+        'gui_name': 'wide subtraction passes', 'type': int, 'min': 1,
+        'max': np.inf, 'exclude': [], 'default': 2, 'step': 'spike detection',
+        'description':
+            """
+            Number of times the subtracted waveforms are measured again, each
+            from the matches found by subtracting the previous ones. Only used
+            if `wide_subtraction` is True.
+            """
+    },
+
     'templates_from_data': {
         'gui_name': 'templates from data', 'type': bool, 'min': None, 'max': None,
         'exclude': [], 'default': True, 'step': 'spike detection',

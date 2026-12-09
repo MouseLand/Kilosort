@@ -487,6 +487,12 @@ def initialize_ops(settings, probe, data_dtype, do_CAR, invert_sign,
     settings = settings.copy()
     if settings['nt'] % 2 == 0:
         raise ValueError(f'`nt` must be odd, but got nt={settings["nt"]}')
+    passes = settings.get('wide_subtraction_passes',
+                          DEFAULT_SETTINGS['wide_subtraction_passes'])
+    if (isinstance(passes, (bool, np.bool_))
+            or not isinstance(passes, (int, np.integer)) or passes < 1):
+        raise ValueError('`wide_subtraction_passes` must be an integer >= 1, '
+                         f'but got {passes!r}')
     if settings['nt0min'] is None:
         settings['nt0min'] = int(20 * settings['nt']/61)
     if settings['max_channel_distance'] is None:
