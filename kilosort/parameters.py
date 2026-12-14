@@ -464,6 +464,16 @@ EXTRA_PARAMETERS = {
             """
     },
 
+    'cluster_shift_skip': {
+        'gui_name': 'cluster shift skip', 'type': int, 'min': 0, 'max': np.inf,
+        'exclude': [], 'default': 0, 'step': 'clustering',
+        'description':
+            """
+            When downsampling spikes for neighbor-finding landmarks, shift the
+            starting point by this many spikes.
+            """
+    },
+
 
     ### POSTPROCESSING
     'duplicate_spike_ms': {

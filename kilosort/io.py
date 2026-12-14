@@ -320,7 +320,7 @@ def save_to_phy(st, clu, tF, Wall, probe, ops, imin, results_dir=None,
     if results_dir is None:
         results_dir = ops['data_dir'].joinpath('kilosort4')
     results_dir = Path(results_dir)
-    results_dir.mkdir(exist_ok=True)
+    results_dir.mkdir(exist_ok=True, parents=True)
 
     # probe properties
     chan_map = probe['chanMap']

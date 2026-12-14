@@ -17,7 +17,7 @@ from kilosort.utils import log_performance
 logger = logging.getLogger(__name__)
 
 
-def neigh_mat(Xd, nskip=1, n_neigh=10, max_sub=25000):
+def neigh_mat(Xd, nskip=1, n_neigh=10, max_sub=25000, shift_skip=0):
     # Xd is spikes by PCA features in a local neighborhood
     # finding n_neigh neighbors of each spike to a subset of every nskip spike
 
@@ -25,7 +25,7 @@ def neigh_mat(Xd, nskip=1, n_neigh=10, max_sub=25000):
     n_samples, dim = Xd.shape
 
     # Downsample feature matrix by selecting every `nskip`-th spike
-    Xsub = Xd[::nskip]
+    Xsub = Xd[shift_skip::nskip]
     n1 = Xsub.shape[0]
     # If the downsampled matrix is still larger than max_sub,
     # downsample it further by selecting `max_sub` evenly distributed spikes.
@@ -58,7 +58,7 @@ def neigh_mat(Xd, nskip=1, n_neigh=10, max_sub=25000):
                      (kn.shape[0], n_nodes))                  # (shape)
 
     # self connections are set to 0
-    skip_idx = np.arange(0, n_samples, nskip)
+    skip_idx = np.arange(shift_skip, n_samples, nskip)
     if rev_idx is not None:
         skip_idx = skip_idx[rev_idx]
     M[skip_idx, np.arange(n_nodes)] = 0
@@ -120,13 +120,14 @@ def Mstats(M, device=torch.device('cuda')):
 
 def cluster(Xd, iclust=None, kn=None, nskip=1, n_neigh=10, max_sub=25000,
             nclust=200, seed=1, niter=200, lam=0, device=torch.device('cuda'),
-            verbose=False):    
+            verbose=False, shift_skip=0):    
 
     if kn is None:
         # kn: n_spikes by n_neigh with integer indices into the spike subset
         #     used for neighbor-finding determined by nskip.
         # M:  n_spikes by nsub, adjacency matrix representation of kn.
-        kn, M, d = neigh_mat(Xd, nskip=nskip, n_neigh=n_neigh, max_sub=max_sub)
+        kn, M, d = neigh_mat(Xd, nskip=nskip, n_neigh=n_neigh, max_sub=max_sub,
+                             shift_skip=shift_skip)
     m, ki, kj = Mstats(M, device=device)
 
     if verbose:
@@ -416,10 +417,16 @@ def get_nearest_centers(xy, xcent, ycent):
 def run(ops, st, tF, mode='template', device=torch.device('cuda'),
         progress_bar=None, clear_cache=False, verbose=False):
 
+    results_dir = ops['results_dir']
+    debug_path = results_dir / mode / 'cluster_data'
+    debug_path.mkdir(exist_ok=True, parents=True)
+
     if mode == 'template':
         xy, iC = xy_templates(ops)
         iclust_template = st[:,1].astype('int32')
         xcup, ycup = ops['xcup'], ops['ycup']
+        np.save(debug_path / f'st0_all.npy', st)
+        np.save(debug_path / f'tF0_all.npy', tF.numpy())
     else:
         xy, iC = xy_up(ops)
         iclust_template = st[:,5].astype('int32')
@@ -431,6 +438,7 @@ def run(ops, st, tF, mode='template', device=torch.device('cuda'),
     n_neigh = ops['settings']['cluster_neighbors']
     max_sub = ops['settings']['max_cluster_subset']
     seed = ops['settings']['cluster_init_seed']
+    shift_skip = ops['settings']['cluster_shift_skip']
     ycent = y_centers(ops)
     xcent = x_centers(ops)
     nsp = st.shape[0]
@@ -446,9 +454,6 @@ def run(ops, st, tF, mode='template', device=torch.device('cuda'),
                 mininterval=10 if progress_bar else None)
     t = 0
     v = False
-    results_dir = ops['results_dir']
-    debug_path = results_dir / mode / 'cluster_data'
-    debug_path.mkdir(exist_ok=True, parents=True)
 
     try:
         for jj in prog:
@@ -472,6 +477,7 @@ def run(ops, st, tF, mode='template', device=torch.device('cuda'),
                     if verbose:
                         v = True
 
+                #print(f'Center coords: {xcent[jj], ycent[kk]}')
                 Xd, igood, ichan = get_data_cpu(
                     ops, xy, iC, iclust_template, tF, ycent[kk], xcent[jj],
                     dmin=dmin, dminx=dminx, ix=ix,
@@ -499,7 +505,8 @@ def run(ops, st, tF, mode='template', device=torch.device('cuda'),
                     # find new clusters
                     iclust, iclust0, M, _, _, _ = cluster(
                         Xd, nskip=nskip, n_neigh=n_neigh, max_sub=max_sub,
-                        lam=1, seed=seed, device=device, verbose=v
+                        lam=1, seed=seed, device=device, verbose=v,
+                        shift_skip=shift_skip
                         )
 
                     if clear_cache:

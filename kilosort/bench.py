@@ -103,6 +103,8 @@ def nmatch(ss0, ss, dt=6):
     ntmax = len(ss0)
     is_matched  = np.zeros(len(ss), 'bool')
     is_matched0 = np.zeros(len(ss0), 'bool')
+    matched_to = -1 * np.ones(len(ss), 'int')
+    matched_to0 = -1 * np.ones(len(ss0), 'int')
 
     while i<len(ss):
         while j+1<ntmax and ss0[j+1] <= ss[i]+dt:
@@ -111,10 +113,13 @@ def nmatch(ss0, ss, dt=6):
         if np.abs(ss0[j] - ss[i]) <=dt:
             n0 += 1
             is_matched[i] = 1
+            matched_to[i] = j
             is_matched0[j] = 1
+            matched_to0[j] = i
+
 
         i+= 1
-    return n0, is_matched, is_matched0
+    return n0, is_matched, is_matched0, matched_to, matched_to0
 
 
 def match_neuron(kk, clu, yclu, st_i, clu0, yclu0, st0_i, n_check=20, dt=6):
@@ -126,9 +131,9 @@ def match_neuron(kk, clu, yclu, st_i, clu0, yclu0, st0_i, n_check=20, dt=6):
     miss = 1
     fpos = 0
     best_ind = isort[0]
-    matched_all = -1 * np.ones((n_check,))
-    top_inds = -1 * np.ones((n_check,), "int")
     ntest = min(len(isort), n_check)
+    matched_all = -1 * np.ones((ntest,))
+    top_inds = -1 * np.ones((ntest,), "int")
     top_inds[:ntest] = isort[:ntest]
 
     no_match = 0
@@ -138,7 +143,7 @@ def match_neuron(kk, clu, yclu, st_i, clu0, yclu0, st0_i, n_check=20, dt=6):
             no_match += 1
             continue
         
-        n0, is_matched, is_matched0 = nmatch(ss0, ss, dt=dt)
+        n0, _, _, _, _ = nmatch(ss0, ss, dt=dt)
 
         #fmax_new = n0 / (len(ss) + len(ss0) - n0)
         fmax_new = 1 - np.maximum(0, 1 - n0/len(ss)) - np.maximum(0, 1 - n0/len(ss0))
@@ -150,8 +155,9 @@ def match_neuron(kk, clu, yclu, st_i, clu0, yclu0, st0_i, n_check=20, dt=6):
 
             fmax = fmax_new
             best_ind = isort[j]
+
     if no_match == ntest:
-        raise ValueError(f'No matching clusters found for cluster {kk}')
+        print(f'No matching clusters found for cluster {kk}')
 
     return fmax, miss, fpos, best_ind, matched_all, top_inds
 
@@ -240,7 +246,10 @@ def get_valid_times(st, tmin, tmax, fs):
         imax = int(tmax * fs)
     else:
         imax = np.inf
-    idx = np.logical_and(st >= imin, st < imax)
+
+    # Handles cases where st has shape (N,3) instead of (N,).
+    just_times = np.expand_dims(st, axis=-1)[:,0].flatten()
+    idx = np.logical_and(just_times >= imin, just_times < imax)
 
     return idx
 

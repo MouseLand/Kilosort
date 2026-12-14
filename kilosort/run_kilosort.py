@@ -36,7 +36,8 @@ def run_kilosort(settings, probe=None, probe_name=None, filename=None,
                  data_dtype=None, do_CAR=True, invert_sign=False, device=None,
                  progress_bar=None, save_extra_vars=False, clear_cache=False,
                  save_preprocessed_copy=False, bad_channels=None, shank_idx=None,
-                 verbose_console=False, verbose_log=False, torch_thread_lim=None):
+                 verbose_console=False, verbose_log=False, torch_thread_lim=None,
+                 skip_merge=False, stop_after_detect=False, skip_learned=False):
     """Run full spike sorting pipeline on specified data.
     
     Parameters
@@ -185,20 +186,23 @@ def run_kilosort(settings, probe=None, probe_name=None, filename=None,
                       results_dir, bad_channels, idx)
         setup_logger(_results_dir, verbose_console=verbose_console)
 
-        ops, st, clu, tF, Wall, similar_templates, \
+        bfile, ops, st, clu, tF, Wall, similar_templates, \
             is_ref, est_contam_rate, kept_spikes = _sort(
                 _filename, _results_dir, _probe, settings, data_dtype, device,
                 do_CAR, clear_cache, invert_sign, save_preprocessed_copy,
                 verbose_log, save_extra_vars, file_object, progress_bar,
+                skip_merge=skip_merge, stop_after_detect=stop_after_detect,
+                skip_learned=skip_learned
             )
 
-    return ops, st, clu, tF, Wall, similar_templates, \
+    return bfile, ops, st, clu, tF, Wall, similar_templates, \
            is_ref, est_contam_rate, kept_spikes
 
 
 def _sort(filename, results_dir, probe, settings, data_dtype, device, do_CAR,
           clear_cache, invert_sign, save_preprocessed_copy, verbose_log,
-          save_extra_vars, file_object, progress_bar, gui_sorter=None):
+          save_extra_vars, file_object, progress_bar, gui_sorter=None,
+          skip_merge=False, stop_after_detect=False, skip_learned=False):
     """Run sorting pipeline. See `run_kilosort` for documentation.
     
     Notes
@@ -300,10 +304,13 @@ def _sort(filename, results_dir, probe, settings, data_dtype, device, do_CAR,
                 kplots.plot_drift_scatter(st0, results_dir)
 
         # Sort spikes and save results
-        st,tF, Wall0, clu0 = detect_spikes(
+        st, tF, Wall0, clu0, _, _, _ = detect_spikes(
             ops, device, bfile, tic0=tic0, progress_bar=progress_bar,
-            clear_cache=clear_cache, verbose=verbose_log
+            clear_cache=clear_cache, verbose=verbose_log, skip_learned=skip_learned
             )
+
+        if stop_after_detect:
+            return bfile, ops, st, clu0, tF, Wall0, None, None, None, None
 
         log_thread_count(logger)
 
@@ -316,9 +323,9 @@ def _sort(filename, results_dir, probe, settings, data_dtype, device, do_CAR,
         else:
             kplots.plot_diagnostics(Wall0, clu0, ops, results_dir)
 
-        clu, Wall, st, tF = cluster_spikes(
+        clu, Wall, st, tF, _, _ = cluster_spikes(
             st, tF, ops, device, bfile, tic0=tic0, progress_bar=progress_bar,
-            clear_cache=clear_cache, verbose=verbose_log,
+            clear_cache=clear_cache, verbose=verbose_log, skip_merge=skip_merge
             )
 
         log_thread_count(logger)
@@ -328,7 +335,7 @@ def _sort(filename, results_dir, probe, settings, data_dtype, device, do_CAR,
                 ops, results_dir, st, clu, tF, Wall, bfile.imin, tic0,
                 save_extra_vars=save_extra_vars,
                 save_preprocessed_copy=save_preprocessed_copy,
-                skip_dat_path=(file_object is not None)
+                skip_dat_path=(file_object is not None),
                 )
         if torch.cuda.is_available():
             ops['cuda_postproc'] = torch.cuda.memory_stats(device)
@@ -361,7 +368,7 @@ def _sort(filename, results_dir, probe, settings, data_dtype, device, do_CAR,
         close_logger()
 
 
-    return ops, st, clu, tF, Wall, similar_templates, \
+    return bfile, ops, st, clu, tF, Wall, similar_templates, \
            is_ref, est_contam_rate, kept_spikes
 
 
@@ -743,7 +750,7 @@ def compute_drift_correction(ops, device, tic0=np.nan, progress_bar=None,
 
 
 def detect_spikes(ops, device, bfile, tic0=np.nan, progress_bar=None,
-                  clear_cache=False, verbose=False):
+                  clear_cache=False, verbose=False, skip_learned=False):
     """Detect spikes via template deconvolution.
     
     Parameters
@@ -785,11 +792,13 @@ def detect_spikes(ops, device, bfile, tic0=np.nan, progress_bar=None,
     logger.info(' ')
     logger.info(f'Extracting spikes using templates')
     logger.info('-'*40)
-    st0, tF, ops = spikedetect.run(
+    st0, tF0, ops = spikedetect.run(
         ops, bfile, device=device, progress_bar=progress_bar,
         clear_cache=clear_cache, verbose=verbose
         )
-    tF = torch.from_numpy(tF)
+    tF0 = torch.from_numpy(tF0)
+    if skip_learned:
+        return st0, tF0, ops['wTEMP'], None, None, None, None
 
     elapsed = time.time() - tic
     total = time.time() - tic0
@@ -800,7 +809,7 @@ def detect_spikes(ops, device, bfile, tic0=np.nan, progress_bar=None,
     logger.info(f'{len(st0)} spikes extracted in {elapsed:.2f}s; ' + 
                 f'total {total:.2f}s')
     logger.debug(f'st0 shape: {st0.shape}')
-    logger.debug(f'tF shape: {tF.shape}')
+    logger.debug(f'tF shape: {tF0.shape}')
     if len(st0) == 0:
         raise ValueError('No spikes detected, cannot continue sorting.')
     log_performance(logger, 'info', 'Resource usage after spike detect (univ)',
@@ -811,12 +820,13 @@ def detect_spikes(ops, device, bfile, tic0=np.nan, progress_bar=None,
     logger.info(' ')
     logger.info('First clustering')
     logger.info('-'*40)
+
     clu, Wall = clustering_qr.run(
-        ops, st0, tF, mode='spikes', device=device, progress_bar=progress_bar,
+        ops, st0, tF0, mode='spikes', device=device, progress_bar=progress_bar,
         clear_cache=clear_cache, verbose=verbose
         )
     Wall3 = template_matching.postprocess_templates(
-        Wall, ops, clu, st0, tF, device=device
+        Wall, ops, clu, st0, tF0, device=device
         )
 
     elapsed = time.time() - tic
@@ -839,7 +849,7 @@ def detect_spikes(ops, device, bfile, tic0=np.nan, progress_bar=None,
     logger.info('Extracting spikes using cluster waveforms')
     logger.info('-'*40)
     st, tF, ops = template_matching.extract(
-        ops, bfile, Wall3, device=device, progress_bar=progress_bar
+        ops, bfile, Wall3, device=device, progress_bar=progress_bar,
         )
    
     log_thread_count(logger)
@@ -861,11 +871,11 @@ def detect_spikes(ops, device, bfile, tic0=np.nan, progress_bar=None,
     log_performance(logger, 'info', 'Resource usage after spike detect (learned)',
                     reset=True)
 
-    return st, tF, Wall, clu
+    return st, tF, Wall, clu, st0, tF0, Wall3
 
 
 def cluster_spikes(st, tF, ops, device, bfile, tic0=np.nan, progress_bar=None,
-                   clear_cache=False, verbose=False):
+                   clear_cache=False, verbose=False, skip_merge=False):
     """Cluster spikes using graph-based methods.
     
     Parameters
@@ -906,7 +916,7 @@ def cluster_spikes(st, tF, ops, device, bfile, tic0=np.nan, progress_bar=None,
     logger.info(' ')
     logger.info('Final clustering')
     logger.info('-'*40)
-    clu, Wall = clustering_qr.run(
+    clu0, Wall0 = clustering_qr.run(
         ops, st, tF,  mode = 'template', device=device, progress_bar=progress_bar,
         clear_cache=clear_cache, verbose=verbose
         )
@@ -917,20 +927,21 @@ def cluster_spikes(st, tF, ops, device, bfile, tic0=np.nan, progress_bar=None,
     ops['usage_clu'] = get_performance()
     if torch.cuda.is_available():
         ops['cuda_clu'] = torch.cuda.memory_stats(device)
-    logger.info(f'{clu.max()+1} clusters found, in {elapsed:.2f}s; ' + 
+    logger.info(f'{clu0.max()+1} clusters found, in {elapsed:.2f}s; ' + 
                 f'total {total:.2f}s')
-    logger.debug(f'clu shape: {clu.shape}')
-    logger.debug(f'Wall shape: {Wall.shape}')
+    logger.debug(f'clu shape: {clu0.shape}')
+    logger.debug(f'Wall shape: {Wall0.shape}')
     log_thread_count(logger)
 
     tic = time.time()
     logger.info(' ')
     logger.info('Merging clusters')
     logger.info('-'*40)
-    Wall, clu, is_ref, st, tF = template_matching.merging_function(
-        ops, Wall, clu, st, tF, device=device, check_dt=True
-        )
-    clu = clu.astype('int32')
+    if not skip_merge:
+        Wall, clu, is_ref, st, tF = template_matching.merging_function(
+            ops, Wall0, clu0, st, tF, device=device, check_dt=True
+            )
+        clu = clu.astype('int32')
 
     elapsed = time.time() - tic
     total = time.time() - tic0
@@ -947,7 +958,7 @@ def cluster_spikes(st, tF, ops, device, bfile, tic0=np.nan, progress_bar=None,
     log_performance(logger, 'info', 'Resource usage after clustering',
                     reset=True)
 
-    return clu, Wall, st, tF
+    return clu, Wall, st, tF, clu0, Wall0
 
 
 def save_sorting(ops, results_dir, st, clu, tF, Wall, imin, tic0=np.nan,

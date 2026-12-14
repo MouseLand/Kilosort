@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from kilosort import run_kilosort
+from kilosort.bench import nmatch
 
 
 # Use `pytest --runslow` option to include this in tests.
@@ -11,7 +12,7 @@ def test_pipeline(data_directory, results_directory, saved_ops, torch_device, ca
     bin_file = data_directory / 'ZFM-02370_mini.imec0.ap.short.bin'
     with pytest.raises(ValueError):
         # Should result in an error, since `n_chan_bin` isn't specified.
-        ops, st, clu, _, _, _, _, _, kept_spikes = run_kilosort(
+        _, ops, st, clu, _, _, _, _, _, kept_spikes = run_kilosort(
             settings={}, filename=bin_file, device=torch_device,
             probe_name='NeuroPix1_default.mat',
             )
@@ -21,7 +22,7 @@ def test_pipeline(data_directory, results_directory, saved_ops, torch_device, ca
         #       equivalent to their default behavior prior to version 4.1.0,
         #       since that was how the test results were generated.
         print('\nStarting run_kilosort test...')
-        ops, st, clu, _, _, _, _, _, kept_spikes = run_kilosort(
+        _, ops, st, clu, _, _, _, _, _, kept_spikes = run_kilosort(
             filename=bin_file, device=torch_device,
             settings={'n_chan_bin': 385, 'cluster_downsampling': 20,
                       'max_cluster_subset': None},
@@ -65,3 +66,10 @@ def test_pipeline(data_directory, results_directory, saved_ops, torch_device, ca
 
     assert spikes_error <= 0.025
     assert unit_count_error <= 0.05
+
+    # Ensure that spike times are approximately the same, not just total count
+    n_shared1, _, _ = nmatch(st, st_load)
+    prop_matched = n_shared1 / st_load.shape[0]
+    with capture_mgr.global_and_fixture_disabled():
+        print(f'Proportion of spike times matched: {prop_matched:.2f}')
+    assert prop_matched >= 0.95
