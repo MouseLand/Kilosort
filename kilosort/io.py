@@ -1081,7 +1081,7 @@ def save_preprocessing(filename, ops, bfile=None, bfile_path=None, verbose=False
         bfile = BinaryFiltered(
             filename=bfile_path, n_chan_bin=n_chans, chan_map=chan_map, nt=nt,
             NT=NT, hp_filter=hp_filter, whiten_mat=whiten_mat, dshift=dshift,
-            dtype=dtype
+            dtype=dtype, invert_sign=ops.get('invert_sign', False)
             )
 
     # Need weights to linearly smooth the overlapping portions of batches
