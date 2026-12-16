@@ -13,7 +13,7 @@ Start by selecting a binary data file (.bin, .bat, .dat, or .raw) to load by cli
 .. image:: https://osf.io/download/34uvs/
    :width: 600
 
-Note that binary files should be in row-major (or 'C') order. This is the default foZ NumPy arrays.
+Note that binary files should be in row-major (or 'C') order. This is the default for NumPy arrays.
 
 
 Convert from other formats (optional)
