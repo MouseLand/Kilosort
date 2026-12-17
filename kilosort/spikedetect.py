@@ -140,6 +140,10 @@ def neighbor_max_plan(iC2, ys, xs, device=torch.device('cuda')):
     max of two overlapping windows of a power-of-two width, and those windowed
     maxima can be built for all rows at once by doubling.
 
+    Runs can have different lengths, for example near the end of a shank or
+    where neighbors spill over to the next shank, so each run reads from the
+    table of windowed maxima whose width fits it.
+
     Parameters
     ----------
     iC2 : torch.Tensor
@@ -169,42 +173,41 @@ def neighbor_max_plan(iC2, ys, xs, device=torch.device('cuda')):
     grid = np.full((nx, ny), -1, 'int64')
     grid[col, row] = np.arange(n_templates)
 
-    # First row and length of the run of neighbors in each column.
-    start = np.zeros((nx, n_templates), 'int64')
-    length = np.zeros((nx, n_templates), 'int64')
-    for k in range(n_templates):
-        neighbors = iC2[:, k]
-        for c in range(nx):
-            r = row[neighbors[col[neighbors] == c]]
-            if r.size == 0:
-                continue
-            if r.max() - r.min() + 1 != r.size:
-                return None
-            start[c, k], length[c, k] = r.min(), r.size
+    # First row and number of neighbors in each (template, column) pair.
+    pair = (np.arange(n_templates) * nx + col[iC2]).flatten()
+    rows = row[iC2].flatten()
+    length = np.bincount(pair, minlength=n_templates*nx)
+    start = np.full(n_templates*nx, ny, 'int64')
+    stop = np.full(n_templates*nx, -1, 'int64')
+    np.minimum.at(start, pair, rows)
+    np.maximum.at(stop, pair, rows)
     used = length > 0
-    if not used.any():
+    if not used.any() or np.any((stop - start + 1)[used] != length[used]):
+        # No neighbors at all, or neighbors that are not one run per column.
         return None
 
-    # One window width must cover every run with two (overlapping) windows.
-    n_doublings = int(np.floor(np.log2(length[used].min())))
-    width = 2**n_doublings
-    if length[used].max() > 2 * width:
-        return None
+    # A run of length n is covered by two windows of width 2**floor(log2(n)).
+    level = np.zeros(n_templates*nx, 'int64')
+    level[used] = np.floor(np.log2(length[used])).astype('int64')
+    levels = np.unique(level[used])
+    level_idx = np.searchsorted(levels, level)
+    c = np.tile(np.arange(nx), n_templates)
+    first = (level_idx*nx + c)*ny + start
+    last = first + length - 2**level
 
-    # Columns with no neighbors for a template repeat one of its used columns,
-    # which leaves the max unchanged.
-    k = np.arange(n_templates)
-    c0 = np.argmax(used, 0)
-    start = np.where(used, start, start[c0, k])
-    length = np.where(used, length, length[c0, k])
-    cols = np.where(used, np.arange(nx)[:, np.newaxis], c0[np.newaxis, :])
-    idx = np.concatenate([cols*ny + start, cols*ny + start + length - width], 0)
+    # Keep only the used columns of each template. Templates with fewer used
+    # columns repeat one of theirs, which leaves the max unchanged.
+    used = used.reshape(n_templates, nx)
+    order = np.argsort(~used, axis=1, kind='stable')[:, :used.sum(1).max()]
+    order = np.where(np.take_along_axis(used, order, 1), order, order[:, :1])
+    order = order + np.arange(n_templates)[:, np.newaxis] * nx
+    idx = np.concatenate([first[order], last[order]], 1).T
 
     plan = {
         'grid': torch.from_numpy(np.maximum(grid, 0)).to(device),
         'empty': torch.from_numpy(grid < 0).to(device) if (grid < 0).any() else None,
         'idx': torch.from_numpy(idx).to(device),
-        'n_doublings': n_doublings,
+        'levels': [int(j) for j in levels],
         }
     return plan
 
@@ -215,11 +218,15 @@ def neighbor_max(Aa, plan):
     T = Aa[plan['grid']]
     if plan['empty'] is not None:
         T = T.masked_fill(plan['empty'].unsqueeze(-1), -torch.inf)
-    # After the loop, T[:, r] is the max over rows r to r + 2**n_doublings - 1.
-    d = 1
-    for _ in range(plan['n_doublings']):
-        T = torch.cat((torch.maximum(T[:, :-d], T[:, d:]), T[:, -d:]), 1)
-        d *= 2
+    # At level j, T[:, r] is the max over rows r to r + 2**j - 1.
+    tables = []
+    for j in range(plan['levels'][-1] + 1):
+        if j in plan['levels']:
+            tables.append(T)
+        d = 2**j
+        if j < plan['levels'][-1]:
+            T = torch.cat((torch.maximum(T[:, :-d], T[:, d:]), T[:, -d:]), 1)
+    T = torch.cat(tables, 0) if len(tables) > 1 else tables[0]
     T = T.reshape(-1, T.shape[-1])
     return torch.amax(T[plan['idx']], 0)
 

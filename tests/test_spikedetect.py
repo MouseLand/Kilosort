@@ -38,9 +38,25 @@ def linear_probe(n_chans=16):
     return np.zeros(n_chans), np.arange(n_chans) * 25., np.zeros(n_chans)
 
 def four_shank_probe(n_chans=384):
+    # Neuropixels 2 style, 4 shanks 250um apart, same depth on each shank.
     xc0, yc0, _ = two_column_probe(n_chans // 4)
     xc = np.concatenate([xc0 + 250*i for i in range(4)])
     return xc, np.tile(yc0, 4), np.repeat(np.arange(4.), n_chans // 4)
+
+def two_shank_probe(n_chans=384):
+    xc0, yc0, _ = two_column_probe(n_chans // 2)
+    xc = np.concatenate([xc0, xc0 + 250])
+    return xc, np.tile(yc0, 2), np.repeat(np.arange(2.), n_chans // 2)
+
+def random_four_shank_probe(n_chans=384):
+    # Random subset of all contacts on 4 shanks, as in test_clustering.py.
+    rng = np.random.default_rng(0)
+    xc0, yc0, _ = two_column_probe(2560)
+    xc = np.concatenate([xc0 + 250*i for i in range(4)])
+    yc = np.tile(yc0, 4)
+    kcoords = np.repeat(np.arange(4.), 2560)
+    idx = rng.choice(xc.size, n_chans, replace=False)
+    return xc[idx], yc[idx], kcoords[idx]
 
 def template_grid(xc, yc, kcoords):
     # Same steps as `spikedetect.run` uses to place universal templates.
@@ -48,13 +64,18 @@ def template_grid(xc, yc, kcoords):
            'settings': DEFAULT_SETTINGS.copy()}
     ops = template_centers(ops)
     ys, xs = np.meshgrid(ops['yup'], ops['xup'])
-    return ys.flatten(), xs.flatten()
+    ys, xs = ys.flatten(), xs.flatten()
+    # Drop templates that are too far from any channel.
+    _, ds = nearest_chans(ys, yc, xs, xc, 1, device=torch.device('cpu'))
+    igood = ds[0,:] <= ops['settings']['max_channel_distance']**2
+    return ys[igood], xs[igood]
 
 
 class TestNeighborMax:
 
     @pytest.mark.parametrize(
-        'probe', [staggered_probe, two_column_probe, linear_probe]
+        'probe', [staggered_probe, two_column_probe, linear_probe,
+                  four_shank_probe, two_shank_probe, random_four_shank_probe]
         )
     def test_matches_gather(self, probe, torch_device):
         # The shortcut must give exactly the max over all nearest templates.
@@ -83,23 +104,28 @@ class TestNeighborMax:
         expected = torch.max(Aa[iC2], 0)[0]
         assert torch.equal(neighbor_max(Aa, plan), expected)
 
-    def test_no_plan_without_run_structure(self, torch_device):
-        # Neighbors on a multi-shank probe are not one run of rows per column,
-        # so there should be no plan and `template_match` gathers as before.
+    def test_runs_of_different_lengths(self, torch_device):
+        # On a multi-shank probe, neighbors near the end of a shank spill over
+        # to the next shank, so runs range from 1 row to more than 30.
         ys, xs = template_grid(*four_shank_probe())
         iC2, _ = nearest_chans(ys, ys, xs, xs, 100, device=torch_device)
-        assert neighbor_max_plan(iC2, ys, xs, device=torch_device) is None
+        plan = neighbor_max_plan(iC2, ys, xs, device=torch_device)
+        assert plan is not None
+        assert len(plan['levels']) > 1
 
-        # Same for templates that are not on a grid at all.
-        rng = np.random.default_rng(0)
-        ys, xs = rng.random(300) * 1000, rng.integers(0, 4, 300) * 16.
-        iC2, _ = nearest_chans(ys, ys, xs, xs, 100, device=torch_device)
-        iC2 = iC2[:, torch.randperm(300, generator=torch.manual_seed(0))]
+    def test_no_plan_without_run_structure(self, torch_device):
+        # Neighbor sets that are not one run of rows per column get no plan,
+        # and `template_match` gathers as before.
+        ys, xs = template_grid(*staggered_probe(96))
+        g = torch.manual_seed(0)
+        iC2 = torch.stack(
+            [torch.randperm(ys.size, generator=g)[:100] for _ in range(ys.size)], 1
+            ).to(torch_device)
         assert neighbor_max_plan(iC2, ys, xs, device=torch_device) is None
 
     def test_template_match_unchanged(self, torch_device):
         # Detected spikes must be identical with and without the plan.
-        xc, yc, kcoords = staggered_probe(64)
+        xc, yc, kcoords = four_shank_probe(128)
         ys, xs = template_grid(xc, yc, kcoords)
         settings = DEFAULT_SETTINGS.copy()
         settings['nt0min'] = 20
