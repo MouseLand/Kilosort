@@ -130,7 +130,109 @@ def template_centers(ops):
     return ops
 
 
-def template_match(X, ops, iC, iC2, weigh, device=torch.device('cuda')):
+def neighbor_max_plan(iC2, ys, xs, device=torch.device('cuda')):
+    """Precompute indices for an exact, cheaper version of `torch.max(Aa[iC2], 0)`.
+
+    `template_match` takes, for each template, the max over its nearest
+    templates (`iC2`). When the templates sit on a grid, the neighbors of a
+    template form one contiguous run of rows in each column of that grid, so
+    the max over neighbors is a max over a few row ranges. A range max is the
+    max of two overlapping windows of a power-of-two width, and those windowed
+    maxima can be built for all rows at once by doubling.
+
+    Runs can have different lengths, for example near the end of a shank or
+    where neighbors spill over to the next shank, so each run reads from the
+    table of windowed maxima whose width fits it.
+
+    Parameters
+    ----------
+    iC2 : torch.Tensor
+        Indices of nearest templates, shape (n_neighbors, n_templates).
+    ys, xs : np.ndarray
+        Template positions, shape (n_templates,).
+
+    Returns
+    -------
+    plan : dict or None
+        Index tensors used by `neighbor_max`, or None if the neighbor sets do
+        not have this structure, in which case `template_match` gathers all
+        neighbors as before.
+
+    """
+    iC2 = iC2.cpu().numpy()
+    n_templates = len(xs)
+    xu, col = np.unique(xs, return_inverse=True)
+    nx = len(xu)
+    # Row of each template within its column, ordered by y.
+    row = np.zeros(n_templates, 'int64')
+    ny = 0
+    for c in range(nx):
+        k = np.nonzero(col == c)[0]
+        row[k[np.argsort(ys[k], kind='stable')]] = np.arange(len(k))
+        ny = max(ny, len(k))
+    grid = np.full((nx, ny), -1, 'int64')
+    grid[col, row] = np.arange(n_templates)
+
+    # First row and number of neighbors in each (template, column) pair.
+    pair = (np.arange(n_templates) * nx + col[iC2]).flatten()
+    rows = row[iC2].flatten()
+    length = np.bincount(pair, minlength=n_templates*nx)
+    start = np.full(n_templates*nx, ny, 'int64')
+    stop = np.full(n_templates*nx, -1, 'int64')
+    np.minimum.at(start, pair, rows)
+    np.maximum.at(stop, pair, rows)
+    used = length > 0
+    if not used.any() or np.any((stop - start + 1)[used] != length[used]):
+        # No neighbors at all, or neighbors that are not one run per column.
+        return None
+
+    # A run of length n is covered by two windows of width 2**floor(log2(n)).
+    level = np.zeros(n_templates*nx, 'int64')
+    level[used] = np.floor(np.log2(length[used])).astype('int64')
+    levels = np.unique(level[used])
+    level_idx = np.searchsorted(levels, level)
+    c = np.tile(np.arange(nx), n_templates)
+    first = (level_idx*nx + c)*ny + start
+    last = first + length - 2**level
+
+    # Keep only the used columns of each template. Templates with fewer used
+    # columns repeat one of theirs, which leaves the max unchanged.
+    used = used.reshape(n_templates, nx)
+    order = np.argsort(~used, axis=1, kind='stable')[:, :used.sum(1).max()]
+    order = np.where(np.take_along_axis(used, order, 1), order, order[:, :1])
+    order = order + np.arange(n_templates)[:, np.newaxis] * nx
+    idx = np.concatenate([first[order], last[order]], 1).T
+
+    plan = {
+        'grid': torch.from_numpy(np.maximum(grid, 0)).to(device),
+        'empty': torch.from_numpy(grid < 0).to(device) if (grid < 0).any() else None,
+        'idx': torch.from_numpy(idx).to(device),
+        'levels': [int(j) for j in levels],
+        }
+    return plan
+
+
+def neighbor_max(Aa, plan):
+    """Max of `Aa` over each template's neighbors; equal to `torch.max(Aa[iC2], 0)[0]`."""
+    # Lay templates out as (column, row, time).
+    T = Aa[plan['grid']]
+    if plan['empty'] is not None:
+        T = T.masked_fill(plan['empty'].unsqueeze(-1), -torch.inf)
+    # At level j, T[:, r] is the max over rows r to r + 2**j - 1.
+    tables = []
+    for j in range(plan['levels'][-1] + 1):
+        if j in plan['levels']:
+            tables.append(T)
+        d = 2**j
+        if j < plan['levels'][-1]:
+            T = torch.cat((torch.maximum(T[:, :-d], T[:, d:]), T[:, -d:]), 1)
+    T = torch.cat(tables, 0) if len(tables) > 1 else tables[0]
+    T = T.reshape(-1, T.shape[-1])
+    return torch.amax(T[plan['idx']], 0)
+
+
+def template_match(X, ops, iC, iC2, weigh, device=torch.device('cuda'),
+                   nbr_plan=None):
     nt = ops['nt']
     nt0 = ops['settings']['nt0min']
     nk = ops['settings']['n_templates']
@@ -158,7 +260,10 @@ def template_match(X, ops, iC, iC2, weigh, device=torch.device('cuda')):
 
         As[:, nb*t:nb*(t+1)] = Aa
         imaxs[:, nb*t:nb*(t+1)] = imax
-        Amax = torch.max(Aa[iC2], 0)[0]
+        if nbr_plan is not None:
+            Amax = neighbor_max(Aa, nbr_plan)
+        else:
+            Amax = torch.max(Aa[iC2], 0)[0]
         Amaxs[:, nb*t:nb*(t+1)] = Amax
 
     Amaxs[:,:nt] = 0
@@ -235,6 +340,8 @@ def run(ops, bfile, device=torch.device('cuda'), progress_bar=None,
     ops['ycup'], ops['xcup'] = ys, xs
 
     iC2, _ = nearest_chans(ys, ys, xs, xs, nC2, device=device)
+    # Exact shortcut for the max over nearest templates; None if not applicable.
+    nbr_plan = neighbor_max_plan(iC2, ys, xs, device=device)
 
     ds_torch = torch.from_numpy(ds).to(device).float()
     template_sizes = sig * (1+torch.arange(nsizes, device=device))
@@ -259,7 +366,9 @@ def run(ops, bfile, device=torch.device('cuda'), progress_bar=None,
                 log_performance(logger, 'debug', f'Batch {ibatch} of {nb-1} ({100*(ibatch/nb):.1f}%)')
 
             X = bfile.padded_batch_to_torch(ibatch, ops)
-            xy, imax, amp, adist = template_match(X, ops, iC, iC2, weigh, device=device)
+            xy, imax, amp, adist = template_match(
+                X, ops, iC, iC2, weigh, device=device, nbr_plan=nbr_plan
+                )
             yct = yweighted(yc, iC, adist, xy, device=device)
             nsp = len(xy)
 
