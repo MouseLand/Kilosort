@@ -111,6 +111,9 @@ def get_spike_waveforms(spikes, results_dir, bfile=None, chan=None):
 
     waves = []
     for t in spikes:
+        # Saved spike times are relative to the start of the binary file,
+        # but bfile is indexed relative to tmin.
+        t = t - bfile.imin
         tmin = max(t - bfile.nt0min, 0)
         tmax = t + (bfile.nt - bfile.nt0min)
         w = bfile[tmin:tmax].cpu().numpy()
