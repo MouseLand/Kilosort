@@ -100,7 +100,7 @@ def extract(ops, bfile, U, device=torch.device('cuda'), progress_bar=None):
                 tF  = torch.cat((tF,  torch.zeros_like(tF)), 0)
 
             t_shift = ibatch * bfile.batch_downsampling * (ops['batch_size'])
-            stt = stt.double()
+            stt = stt.cpu().double()  # Apple GPUs have no float64
             st[k:k+nsp,0] = ((stt[:,0]-nt) + t_shift).cpu().numpy() - nt//2 + ops['nt0min']
             st[k:k+nsp,1] = stt[:,1].cpu().numpy()
             st[k:k+nsp,2] = th_amps.cpu().numpy().squeeze()

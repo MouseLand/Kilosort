@@ -12,12 +12,25 @@ import faiss
 from tqdm import tqdm 
 
 from kilosort import hierarchical, swarmsplitter
-from kilosort.utils import log_performance
+from kilosort.utils import log_performance, to_device
 
 logger = logging.getLogger(__name__)
 
 
-def neigh_mat(Xd, nskip=1, n_neigh=10, max_sub=25000):
+def nearest_neighbors(X, Xsub, n_neigh, device, batch_size=4096):
+    """Exact nearest neighbor search in torch, the same search as `IndexFlatL2`."""
+    X = torch.as_tensor(X)
+    Xsub = torch.as_tensor(Xsub).to(device)
+    norms = (Xsub**2).sum(1)
+    kn = []
+    for i in range(0, len(X), batch_size):
+        # Squared distance, without the term that is the same for all neighbors.
+        d = norms - 2 * X[i:i+batch_size].to(device) @ Xsub.T
+        kn.append(torch.topk(d, n_neigh, largest=False).indices)
+    return torch.cat(kn).cpu().numpy()
+
+
+def neigh_mat(Xd, nskip=1, n_neigh=10, max_sub=25000, device=torch.device('cpu')):
     # Xd is spikes by PCA features in a local neighborhood
     # finding n_neigh neighbors of each spike to a subset of every nskip spike
 
@@ -46,9 +59,14 @@ def neigh_mat(Xd, nskip=1, n_neigh=10, max_sub=25000):
     # exact neighbor search ("brute force")
     # results is dn and kn
     # kn is n_spikes by n_neigh, contains integer indices into Xsub
-    index = faiss.IndexFlatL2(dim)   # build the index
-    index.add(Xsub)    # add vectors to the index
-    _, kn = index.search(Xd, n_neigh)     # actual search
+    if torch.device(device).type == 'mps':
+        # On macOS, faiss and torch load separate copies of OpenMP, and faiss
+        # can crash as a result. Searching on the GPU avoids it.
+        kn = nearest_neighbors(Xd, Xsub, n_neigh, device)
+    else:
+        index = faiss.IndexFlatL2(dim)   # build the index
+        index.add(Xsub)    # add vectors to the index
+        _, kn = index.search(Xd, n_neigh)     # actual search
 
     # create sparse matrix version of kn with ones where the neighbors are
     # M is n_samples by n_nodes, adjacency matrix
@@ -112,8 +130,8 @@ def Mstats(M, device=torch.device('cuda')):
     ki = m * ki/ki.sum()
     kj = m * kj/kj.sum()
 
-    ki = torch.from_numpy(ki).to(device)
-    kj = torch.from_numpy(kj).to(device)
+    ki = to_device(ki, device)
+    kj = to_device(kj, device)
     
     return m, ki, kj
 
@@ -126,7 +144,8 @@ def cluster(Xd, iclust=None, kn=None, nskip=1, n_neigh=10, max_sub=25000,
         # kn: n_spikes by n_neigh with integer indices into the spike subset
         #     used for neighbor-finding determined by nskip.
         # M:  n_spikes by nsub, adjacency matrix representation of kn.
-        kn, M = neigh_mat(Xd, nskip=nskip, n_neigh=n_neigh, max_sub=max_sub)
+        kn, M = neigh_mat(Xd, nskip=nskip, n_neigh=n_neigh, max_sub=max_sub,
+                          device=device)
     m, ki, kj = Mstats(M, device=device)
 
     if verbose:
