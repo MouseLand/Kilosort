@@ -35,6 +35,8 @@ Linux and Windows 64-bit are supported for running the code. At least 8GB of GPU
 
 The software has been fully tested on Windows 10, Windows 11, and Ubuntu 20.04. We also run a subset of tests on macOS 13 but can't guarantee full support.
 
+On a Mac with Apple silicon, sorting can run on the GPU by passing `device=torch.device('mps')` to `run_kilosort`. This is experimental and needs PyTorch 2.13 or later.
+
 ## Instructions
 
 These instructions are written for use with Anaconda distributions of python and the `conda` environment manager. We find this to be the most user-friendly approach. If you prefer to use a different environment manager and need help with installation, please create a new issue to ask for assistance.

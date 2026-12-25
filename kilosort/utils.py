@@ -33,6 +33,24 @@ PROBE_URLS = {
 }
 
 
+def torch_version():
+    """PyTorch version as a tuple of integers, e.g. (2, 13)."""
+    return tuple(int(v) for v in torch.__version__.split('.')[:2])
+
+
+def to_device(x, device):
+    """Copy a numpy array to a torch tensor on `device`.
+
+    Apple GPUs (device type 'mps') have no float64, so float64 arrays are
+    converted to float32 there. On all other devices the dtype is unchanged.
+
+    """
+    x = torch.from_numpy(x)
+    if torch.device(device).type == 'mps' and x.dtype == torch.float64:
+        x = x.float()
+    return x.to(device)
+
+
 def template_path(basename='wTEMP.npz'):
     """ currently only one set of example templates to use"""
     return cache_template_path(basename)

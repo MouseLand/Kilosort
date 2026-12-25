@@ -5,6 +5,8 @@ from scipy.interpolate import interp1d
 from glob import glob
 from torch.fft import fft, ifft, fftshift
 
+from kilosort.utils import to_device
+
 def whitening_from_covariance(CC):
     """Whitening matrix for a covariance matrix CC.
 
@@ -57,8 +59,8 @@ def get_drift_matrix(ops, dshift, device=torch.device('cuda')):
     yp = xp.copy()
     yp[:,1] -= shifts
 
-    xp = torch.from_numpy(xp).to(device)
-    yp = torch.from_numpy(yp).to(device)
+    xp = to_device(xp, device)
+    yp = to_device(yp, device)
 
     # the kernel is radial symmetric based on distance
     Kyx = kernel2D_torch(yp, xp, ops['settings']['sig_interp'])
@@ -86,7 +88,7 @@ def get_fwav(NT = 30122, fs = 30000, device=torch.device('cuda')):
     
     # symmetric filter from scipy
     wav = filtfilt(b,a , x).copy()
-    wav = torch.from_numpy(wav).to(device).float()
+    wav = to_device(wav, device).float()
 
     # the filter will be used directly in the Fourier domain
     fwav = fft(wav)
@@ -132,7 +134,7 @@ def get_highpass_filter(fs=30000, cutoff=300, device=torch.device('cuda')):
     # symmetric filter from scipy
     hp_filter = filtfilt(b, a , x).copy()
     
-    hp_filter = torch.from_numpy(hp_filter).to(device).float()
+    hp_filter = to_device(hp_filter, device).float()
     return hp_filter
 
 def fft_highpass(hp_filter, NT=30122):

@@ -14,7 +14,7 @@ from kilosort import (preprocessing, datashift, template_matching, clustering_qr
 from kilosort.parameters import DEFAULT_SETTINGS
 from kilosort.utils import (
     log_performance, log_cuda_details, probe_as_string, ops_as_string,
-    get_performance, log_sorting_summary, log_thread_count
+    get_performance, log_sorting_summary, log_thread_count, torch_version
     )
 import kilosort.plots as kplots
 
@@ -226,7 +226,16 @@ def _sort(filename, results_dir, probe, settings, data_dtype, device, do_CAR,
                             'Specify `device` to change this.')
                 device = torch.device('cpu')
 
-        if device != torch.device('cpu'):
+        if torch.device(device).type == 'mps':
+            if torch_version() < (2, 13):
+                raise ValueError(
+                    'Sorting on an Apple GPU needs PyTorch 2.13 or later, found '
+                    f'{torch.__version__}. Older versions lack some operations '
+                    'and can return wrong values.'
+                    )
+            memory = torch.mps.recommended_max_memory()/1024**3
+            logger.info(f'Using Apple GPU (MPS): {memory:.2f}GB')
+        elif device != torch.device('cpu'):
             memory = torch.cuda.get_device_properties(device).total_memory/1024**3
             logger.info(f'Using CUDA device: {torch.cuda.get_device_name()} {memory:.2f}GB')
 

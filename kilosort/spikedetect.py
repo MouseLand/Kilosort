@@ -11,7 +11,7 @@ from sklearn.cluster import KMeans
 from sklearn.decomposition import TruncatedSVD
 from tqdm import tqdm
 
-from kilosort.utils import template_path, log_performance
+from kilosort.utils import template_path, log_performance, to_device
 
 
 def my_max2d(X, dt):
@@ -35,7 +35,8 @@ def extract_snippets(X, nt, twav_min, Th_single_ch, loc_range=[4,5],
     Xmax   = my_max2d(Xabs, loc_range)
     ispeak = torch.logical_and(Xmax==Xabs, Xabs > Th_single_ch).float()
 
-    ispeak_sum  = my_sum2d(ispeak, long_range)
+    # This is a count, but the sum can be off by rounding (0.9999994 on Apple GPUs).
+    ispeak_sum  = my_sum2d(ispeak, long_range).round()
     is_peak_iso = ((ispeak_sum==1) * (ispeak==1))
 
     is_peak_iso[:, :nt] = 0
@@ -70,7 +71,7 @@ def extract_wPCA_wTEMP(ops, bfile, nt=61, twav_min=20, Th_single_ch=6, nskip=25,
     clips /= (clips**2).sum(1, keepdims=True)**.5
 
     model = TruncatedSVD(n_components=ops['settings']['n_pcs']).fit(clips)
-    wPCA = torch.from_numpy(model.components_).to(device).float()
+    wPCA = to_device(model.components_, device).float()
 
     with warnings.catch_warnings():
         msg = 'KMeans is known to have a memory leak on Windows with MKL'
@@ -82,7 +83,7 @@ def extract_wPCA_wTEMP(ops, bfile, nt=61, twav_min=20, Th_single_ch=6, nskip=25,
             new_nthread = min(int(nthread), new_nthread)
         os.environ['OMP_NUM_THREADS'] = str(new_nthread)
         model = KMeans(n_clusters=ops['settings']['n_templates'], n_init = 10).fit(clips)
-        wTEMP = torch.from_numpy(model.cluster_centers_).to(device).float()
+        wTEMP = to_device(model.cluster_centers_, device).float()
         wTEMP = wTEMP / (wTEMP**2).sum(1).unsqueeze(1)**.5
         if nthread is not None:
             os.environ['OMP_NUM_THREADS'] = nthread
@@ -93,8 +94,8 @@ def extract_wPCA_wTEMP(ops, bfile, nt=61, twav_min=20, Th_single_ch=6, nskip=25,
 
 def get_waves(ops, device=torch.device('cuda')):
     dd = np.load(template_path())
-    wTEMP = torch.from_numpy(dd['wTEMP']).to(device)
-    wPCA = torch.from_numpy(dd['wPCA']).to(device)
+    wTEMP = to_device(dd['wTEMP'], device)
+    wPCA = to_device(dd['wPCA'], device)
     return wPCA, wTEMP
 
 def template_centers(ops):
@@ -189,7 +190,7 @@ def nearest_chans(ys, yc, xs, xc, nC, device=torch.device('cuda')):
 
 def yweighted(yc, iC, adist, xy, device=torch.device('cuda')):    
 
-    yy = torch.from_numpy(yc).to(device)[iC]
+    yy = to_device(yc, device)[iC]
     cF0 = torch.nn.functional.relu(adist)
     cF0 = cF0/cF0.sum(0)
 
@@ -236,7 +237,7 @@ def run(ops, bfile, device=torch.device('cuda'), progress_bar=None,
 
     iC2, _ = nearest_chans(ys, ys, xs, xs, nC2, device=device)
 
-    ds_torch = torch.from_numpy(ds).to(device).float()
+    ds_torch = to_device(ds, device).float()
     template_sizes = sig * (1+torch.arange(nsizes, device=device))
     weigh = torch.exp(-ds_torch.unsqueeze(-1) / template_sizes**2)
     weigh = torch.permute(weigh, (2, 0, 1)).contiguous()

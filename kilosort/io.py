@@ -18,7 +18,7 @@ from kilosort.preprocessing import get_drift_matrix, fft_highpass
 from kilosort.postprocessing import (
     remove_duplicates, compute_spike_positions, make_pc_features
     )
-from kilosort.utils import log_performance
+from kilosort.utils import log_performance, to_device
 
 _torch_warning = ".*PyTorch does not support non-writable tensors"
 
@@ -518,10 +518,10 @@ def load_ops(ops_path, device=None):
     ops = np.load(ops_path, allow_pickle=True).item()
     for k, v in ops.items():
         if k in ops['is_tensor']:
-            ops[k] = torch.from_numpy(v).to(device)
+            ops[k] = to_device(v, device)
     # TODO: Why do we have one copy of this saved as numpy, one as tensor,
     #       at different levels?
-    ops['preprocessing'] = {k: torch.from_numpy(v).to(device)
+    ops['preprocessing'] = {k: to_device(v, device)
                             for k,v in ops['preprocessing'].items()}
 
     return ops
