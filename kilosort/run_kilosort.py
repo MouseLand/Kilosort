@@ -450,8 +450,9 @@ def setup_logger(results_dir, verbose_console=False):
     # in text output.
     file = logging.FileHandler(results_dir / 'kilosort4.log', mode='w')
     file.setLevel(logging.DEBUG)
-    text_format = '%(asctime)s %(name)-12s %(levelname)-8s %(message)s'
+    text_format = '%(asctime)s %(name)-22s %(levelname)-8s %(message)s'
     file_formatter = logging.Formatter(text_format)
+    file_formatter.default_msec_format = '%s.%03d'
     file.setFormatter(file_formatter)
 
     # Skip this if the handlers were already added, like when running multiple
@@ -465,7 +466,7 @@ def setup_logger(results_dir, verbose_console=False):
             console.setFormatter(file_formatter)
         else:
             console.setLevel(logging.INFO)
-            console_formatter = logging.Formatter('%(name)-12s: %(message)s')
+            console_formatter = logging.Formatter('%(name)-22s: %(message)s')
             console.setFormatter(console_formatter)
         ks_log.addHandler(console)
 
