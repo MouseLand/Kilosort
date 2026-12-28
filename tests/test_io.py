@@ -1,11 +1,32 @@
 import pytest
 import tempfile
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import torch
 
 from kilosort import io
+
+
+@pytest.mark.parametrize("options", [{}, {"dtype": np.float32}, {"dtype": np.int16}])
+def test_spikeinterface_to_binary_dtype(tmp_path, options):
+    traces = np.arange(8, dtype=np.float64).reshape(4, 2)
+    recording = Mock()
+    recording.get_dtype.return_value = traces.dtype
+    recording.get_num_segments.return_value = 1
+    recording.get_sampling_frequency.return_value = 30000
+    recording.get_total_samples.return_value = len(traces)
+    recording.get_num_samples.return_value = len(traces)
+    recording.get_traces.side_effect = lambda start_frame, end_frame, segment_index: (
+        traces[start_frame:end_frame]
+    )
+
+    path, *_ = io.spikeinterface_to_binary(
+        recording, tmp_path, export_probe=False, **options
+    )
+    expected = traces.astype(options.get("dtype", traces.dtype))
+    assert path.read_bytes() == expected.tobytes()
 
 
 def test_probe_io():
