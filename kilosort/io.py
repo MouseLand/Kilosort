@@ -1151,7 +1151,7 @@ def save_preprocessing(filename, ops, bfile=None, bfile_path=None, verbose=False
 
 
 def spikeinterface_to_binary(recording, filepath, data_name='data.bin',
-                             dtype=np.int16, chunksize=300000, export_probe=True,
+                             dtype=None, chunksize=300000, export_probe=True,
                              probe_name='probe.prb', max_workers=None):
     """Save data from a SpikeInterface RecordingExtractor to a binary file.
 
@@ -1171,8 +1171,8 @@ def spikeinterface_to_binary(recording, filepath, data_name='data.bin',
         should be saved.
     data_name : str; default='data.bin'
         Name for the new binary file.
-    dtype : type; default=np.int16
-        Data type for the new binary file.
+    dtype : type; optional
+        Data type for the new binary file. Defaults to the recording's dtype.
     chunksize : int; default=60000.
         Number of samples to copy on each loop. A higher number may speed up
         copying, but will use more memory.
@@ -1213,7 +1213,8 @@ def spikeinterface_to_binary(recording, filepath, data_name='data.bin',
     logger.info(f'numbef of segments: {s}')
     fs = recording.get_sampling_frequency()
     logger.info(f'sampling rate: {fs}')
-    dtype = recording.get_dtype()
+    if dtype is None:
+        dtype = recording.get_dtype()
     logger.info(f'dtype: {dtype}')
 
     # Determine start/end indices for each segment
