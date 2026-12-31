@@ -64,6 +64,14 @@ channel_groups = {
         prb_file.unlink()
 
 
+def test_find_binary_no_ap_file(tmp_path):
+    # e.g. Kilosort 2.5 leaves temp_wh.dat next to the recording
+    (tmp_path / 'recording.bin').touch()
+    (tmp_path / 'temp_wh.dat').touch()
+    with pytest.raises(ValueError, match='please specify filename'):
+        io.find_binary(tmp_path)
+
+
 def test_bad_channels():
     probe = {
         'xc': np.zeros(5), 'yc': np.arange(5)*10, 'kcoords': np.zeros(5),
