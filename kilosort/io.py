@@ -37,12 +37,12 @@ def find_binary(data_dir: Union[str, os.PathLike]) -> Path:
 
     # If there are multiple binary files, find one with "ap" tag
     if len(filenames) > 1:
-        filenames = [f for f in filenames if 'ap.bin' in f.as_posix()]
+        filenames = [f for f in filenames if 'ap.bin' in f.as_posix()] or filenames
 
     # If there is still more than one, raise an error, user needs to specify
     # full path.
     if len(filenames) > 1:
-        raise ValueError('Multiple binary files in folder with "ap" tag, '
+        raise ValueError('Multiple binary files in folder and no single "ap" file, '
                          'please specify filename')
 
     return filenames[0]
