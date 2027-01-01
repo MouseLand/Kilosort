@@ -452,7 +452,6 @@ def setup_logger(results_dir, verbose_console=False):
     file.setLevel(logging.DEBUG)
     text_format = '%(asctime)s %(name)-22s %(levelname)-8s %(message)s'
     file_formatter = logging.Formatter(text_format)
-    file_formatter.default_msec_format = '%s.%03d'
     file.setFormatter(file_formatter)
 
     # Skip this if the handlers were already added, like when running multiple
